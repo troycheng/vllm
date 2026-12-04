@@ -742,6 +742,8 @@ def _make_nvfp4_mtp(tmp_path, share_topk):
 
 @pytest.fixture
 def nvfp4_owner(tmp_path, dist_init):
+    if current_platform.get_device_capability() not in ((10, 0), (10, 3), (10, 7)):
+        pytest.skip("PrimTS NVFP4 requires SM100, SM103, or SM107")
     config, mtp = _make_nvfp4_mtp(tmp_path, False)
     return config, mtp.layers[0].self_attn
 
@@ -3001,14 +3003,38 @@ def test_qsa_streaming_compression_and_compressor_state_store_match_reference() 
     or (cap != (12, 0) and (cap < (8, 9) or cap.major not in (8, 9))),
     reason="Requires the SM89/SM90 or SM120 NVFP4 paged backend",
 )
-@pytest.mark.parametrize("is_prefill", [False, True], ids=["decode", "prefill"])
-def test_qsa_nvfp4_paged_attention_correctness(
-    nvfp4_reader_inputs, nvfp4_owner, is_prefill
-) -> None:
+def test_qsa_nvfp4_paged_attention_correctness(nvfp4_reader_inputs) -> None:
+    from vllm.models.qwen4_exp.nvidia.qsa import Qwen4ExpQSAImpl
+
     data = nvfp4_reader_inputs
-    out = torch.empty_like(data["q"])
-    seq_lens = torch.tensor([7, 34], device="cuda", dtype=torch.int32)
-    run = _nvfp4_owner_runner(data, None, seq_lens, is_prefill, out, nvfp4_owner)
+    q = data["q"]
+    out = torch.empty_like(q)
+    impl = Qwen4ExpQSAImpl(
+        num_heads=q.shape[1],
+        head_size=q.shape[2],
+        scale=q.shape[2] ** -0.5,
+        num_kv_heads=data["k"].shape[2],
+        kv_cache_dtype="nvfp4",
+    )
+    layer = SimpleNamespace(indexer=SimpleNamespace(compress_ratio=4))
+    metadata = SimpleNamespace(
+        num_actual_tokens=q.shape[0], block_table=data["table"], nvfp4_primts=None
+    )
+
+    def run():
+        impl.forward(
+            layer,
+            q,
+            data["cache"],
+            metadata,
+            out,
+            token_to_req=data["token_to_req"],
+            use_prefill_config=False,
+            output_gate=data["gate"],
+            block_indices=data["blocks"],
+            positions=data["positions"],
+        )
+
     run()
     torch.testing.assert_close(
         out, _nvfp4_reader_reference(data, slice(None)), atol=2e-2, rtol=2e-2

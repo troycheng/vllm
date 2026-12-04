@@ -207,11 +207,9 @@ guide: |
 
   ## Serving notes
 
-  - On two 32 GB RTX 5090 GPUs, run the FP8 checkpoint with
-    `--tensor-parallel-size 2 --kv-cache-dtype nvfp4 --attention-config.indexer_kv_dtype fp8`.
-    SM120 uses FlashInfer's CAKE backend for QSA. The `qwen4` image includes
-    the kernels. For a source installation with FlashInfer 0.7.6, build
-    FlashInfer from the matching Git tag to include its CUDA sources.
+  - **RTX 5090:** The FP8 checkpoint runs on two 32 GB cards with
+    `--tensor-parallel-size 2` and the native KV settings above. SM120 needs
+    FlashInfer's CAKE QSA binaries or JIT sources.
   - **Context length:** `--max-model-len auto` uses the full window when KV
     cache allows and otherwise lowers it to fit (logged at startup); pass an
     explicit `--max-model-len` to pin a limit.

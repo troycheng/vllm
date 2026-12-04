@@ -5,7 +5,6 @@
 from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 from typing import Any
 
 import torch
@@ -13,7 +12,6 @@ import torch
 from vllm.logger import init_logger
 from vllm.models.qwen4_exp.nvidia.ops.qsa_flashinfer import _sigmoid_gate_mul_kernel
 from vllm.platforms import current_platform
-from vllm.platforms.interface import DeviceCapability
 from vllm.triton_utils import tl, triton
 from vllm.utils.math_utils import cdiv
 from vllm.utils.platform_utils import num_compute_units
@@ -358,26 +356,6 @@ _primts_plans: OrderedDict[tuple, _QSAPrimTSPlan] = OrderedDict()
 _primts_prefill_plans: OrderedDict[tuple, _QSAPrimTSPlan] = OrderedDict()
 
 
-@lru_cache
-def qsa_nvfp4_paged_backend(cap: DeviceCapability | None) -> str:
-    if cap == (12, 0):
-        from flashinfer.experimental import cake_qsa_nvfp4
-
-        pkg = Path(cake_qsa_nvfp4.__file__).parent
-        aot = pkg / "aot"
-        if not (pkg / "csrc").is_dir() and not (
-            (aot / "build_info.json").is_file() and any(aot.glob("*_sm_120a.so"))
-        ):
-            raise RuntimeError(
-                "QSA NVFP4 on SM120 requires FlashInfer CAKE kernel sources or "
-                "SM120a binaries. Install FlashInfer from its matching source tag."
-            )
-        return "cake"
-    if cap is None or cap < (8, 9) or cap.major not in (8, 9, 10):
-        raise NotImplementedError(f"QSA NVFP4 is not supported on {cap}")
-    return "default"
-
-
 def qsa_nvfp4_paged_attention(
     q: torch.Tensor,
     k: torch.Tensor,
@@ -391,7 +369,7 @@ def qsa_nvfp4_paged_attention(
     out: torch.Tensor,
     gate: torch.Tensor,
     *,
-    backend: str | None = None,
+    backend: str,
 ) -> None:
     """Run gated sparse attention over the packed NVFP4 pages."""
     from flashinfer.sparse import qsa_sparse_paged_attention
@@ -399,10 +377,6 @@ def qsa_nvfp4_paged_attention(
     from ..qsa_hisparse import expand_qsa_block_indices
     from .qsa_indexer import qsa_selection_width
 
-    if backend is None:
-        backend = qsa_nvfp4_paged_backend(
-            current_platform.get_device_capability(q.get_device())
-        )
     output_width = qsa_selection_width(block_ids.shape[1], compress_ratio)
     logical_indices = torch.empty(
         (q.shape[0], output_width + 1), dtype=torch.int32, device=q.device

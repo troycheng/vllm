@@ -80,7 +80,6 @@ from .ops.qsa_nvfp4 import (
     build_qsa_nvfp4_primts_metadata,
     qsa_nvfp4_max_workspace_size,
     qsa_nvfp4_paged_attention,
-    qsa_nvfp4_paged_backend,
     qsa_nvfp4_primts_attention,
     qsa_store_nvfp4_cache,
 )
@@ -447,9 +446,15 @@ class Qwen4ExpQSAImpl(
         if self.is_nvfp4:
             if head_size != 256:
                 raise NotImplementedError("QSA NVFP4 requires head_dim=256")
-            self.nvfp4_paged_backend = qsa_nvfp4_paged_backend(
-                current_platform.get_device_capability()
+            cap = current_platform.get_device_capability(
+                current_platform.current_device()
             )
+            if cap == (12, 0):
+                self.nvfp4_paged_backend = "cake"
+            elif cap is not None and cap >= (8, 9) and cap.major in (8, 9, 10):
+                self.nvfp4_paged_backend = "default"
+            else:
+                raise NotImplementedError(f"QSA NVFP4 is not supported on {cap}")
         self.cache_head_size = (
             nvfp4_kv_cache_full_dim(head_size) if self.is_nvfp4 else head_size
         )
